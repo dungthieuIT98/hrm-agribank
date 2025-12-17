@@ -1,0 +1,396 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ====================== ENUMS ======================
+enum Role {
+  ADMIN
+  HR
+  EMPLOYEE
+}
+
+enum AuditModule {
+  AUTH
+  EMPLOYEE
+  DEPARTMENT
+  POSITION
+  ATTENDANCE
+  WORKSCHEDULE
+  SHIFT
+  PAYROLL
+  REWARD_PENALTY
+  REQUEST
+  NOTIFICATION
+  CHAT
+}
+
+enum AuditAction {
+  LOGIN
+  LOGOUT
+  ACTIVATE_ACCOUNT
+  CREATE
+  UPDATE
+  DELETE
+  CHECK_IN
+  CHECK_OUT
+  APPROVE
+  REJECT
+  GENERATE_PAYROLL
+  UPDATE_STATUS
+  PAY
+}
+
+enum AuditStatus {
+  SUCCESS
+  FAILED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AttendanceStatus {
+  ON_TIME
+  LATE
+  ABSENT
+}
+
+enum NotificationType {
+  SYSTEM
+  PAYROLL
+  ATTENDANCE
+  REQUEST
+  SHIFT
+  CHAT
+}
+
+enum RewardPenaltyType {
+  REWARD
+  PENALTY
+}
+
+enum EmployeeType {
+  FULL_TIME
+  PART_TIME
+}
+
+enum ShiftType {
+  MORNING
+  AFTERNOON
+  FULL_DAY
+}
+
+enum ChatRoomType {
+  COMPANY_WIDE
+  DEPARTMENT_HRM
+  DIRECT_MESSAGE
+}
+
+// ====================== ACCOUNT / EMPLOYEE ======================
+model Account {
+  id         String    @id @default(uuid())
+  username   String    @unique
+  password   String
+  role       Role      @default(EMPLOYEE)
+  employee   Employee? @relation(fields: [employeeId], references: [id])
+  employeeId String?   @unique
+  isActive   Boolean   @default(true)
+  lastLogin  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+}
+
+model Employee {
+  id           String       @id @default(uuid())
+  employeeCode String       @unique
+  fullName     String
+  type         EmployeeType @default(FULL_TIME)
+  gender       String?
+  dateOfBirth  DateTime?
+  phone        String?
+  email        String?
+  address      String?
+  positionId   String?
+  departmentId String?
+  startDate    DateTime?    @default(now())
+  status       String?      @default("working")
+
+  // Lương
+  salaryCoefficient Float? @default(1.0)
+  hourlyRate        Float?
+
+  // relations
+  position      Position?       @relation(fields: [positionId], references: [id])
+  department    Department?     @relation(fields: [departmentId], references: [id])
+  account       Account?
+  attendances   Attendance[]
+  workSchedules WorkSchedule[]
+  payrolls      Payroll[]
+  requests      Request[]
+  notifications Notification[]
+  rewards       RewardPenalty[]
+
+  // back-relations for approvals
+  schedulesApproved WorkSchedule[] @relation("ScheduleApprovedBy")
+  requestsApproved  Request[]      @relation("RequestApprovedBy")
+
+  // chat relations
+  sentMessages ChatMessage[]        @relation("ChatMessageSender")
+  chatRooms    ChatRoomParticipant[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ====================== DEPARTMENT / POSITION ======================
+model Department {
+  id          String     @id @default(uuid())
+  name        String
+  description String?
+  employees   Employee[]
+  chatRooms   ChatRoom[] // One-to-many: một department có thể có nhiều rooms (nhưng unique constraint đảm bảo chỉ 1 DEPARTMENT_HRM)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Position {
+  id          String     @id @default(uuid())
+  title       String
+  baseSalary  Float
+  description String?
+  allowance   Float?     @default(0)
+  businessSalary Float?  @default(0) // Lương kinh doanh chuẩn
+  gradeLevel  Int? // thêm cấp bậc chức vụ
+  employees   Employee[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+// ====================== SHIFT / WORK SCHEDULE / ATTENDANCE ======================
+model Shift {
+  id        String         @id @default(uuid())
+  name      String
+  type      ShiftType
+  startTime DateTime       @db.Time
+  endTime   DateTime       @db.Time
+  schedules WorkSchedule[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+model WorkSchedule {
+  id           String        @id @default(uuid())
+  employeeId   String
+  shiftId      String?
+  date         DateTime
+  status       RequestStatus @default(PENDING)
+  approvedById String?
+  approvedDate DateTime?
+  note         String?
+
+  employee   Employee  @relation(fields: [employeeId], references: [id])
+  shift      Shift?    @relation(fields: [shiftId], references: [id])
+  approvedBy Employee? @relation("ScheduleApprovedBy", fields: [approvedById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Attendance {
+  id           String           @id @default(uuid())
+  employeeId   String
+  date         DateTime         @default(now())
+  checkInTime  DateTime?
+  checkOutTime DateTime?
+  status       AttendanceStatus @default(ON_TIME)
+  note         String?
+  lateMinutes  Int              @default(0)
+  earlyMinutes Int              @default(0)
+
+  employee  Employee @relation(fields: [employeeId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ====================== PAYROLL / REWARD / PAYMENT ======================
+model Payroll {
+  id         String @id @default(uuid())
+  employeeId String
+  month      Int
+  year       Int
+
+  // Snapshot dữ liệu lương
+  salaryCoefficient Float?
+  baseSalary        Float?
+
+  // Chi tiết công
+  standardWorkHours Float @default(0)
+  overtimeHours     Float @default(0)
+
+  salaryV1          Float? @default(0) // Lương ngạch bậc
+  salaryV2          Float? @default(0) // Lương kinh doanh thực tế
+  actualWorkDays    Float? @default(0) // Số ngày công thực tế
+
+  // Các khoản tiền
+  totalWorkAmount Float  @default(0)
+  totalOTAmount   Float  @default(0)
+  bonus           Float? @default(0)
+  allowance       Float? @default(0)
+  
+  // Các khoản trừ
+  insuranceDeduction Float? @default(0) // BHXH, BHYT, BHTN
+  taxDeduction       Float? @default(0) // Thuế TNCN
+  otherDeduction     Float? @default(0) // Phạt khác
+
+  totalSalary Float
+  status      String? @default("pending")
+
+  employee  Employee  @relation(fields: [employeeId], references: [id])
+  payments  Payment[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Payment {
+  id        String   @id @default(uuid())
+  payrollId String
+  paidDate  DateTime @default(now())
+  amount    Float
+  note      String?
+
+  payroll   Payroll  @relation(fields: [payrollId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model RewardPenalty {
+  id         String            @id @default(uuid())
+  employeeId String
+  type       RewardPenaltyType
+  reason     String?
+  amount     Float
+
+  employee  Employee @relation(fields: [employeeId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ====================== REQUEST / REQUEST TYPE ======================
+model Request {
+  id            String        @id @default(uuid())
+  employeeId    String
+  requestTypeId String
+  reason        String?
+  startDate     DateTime?
+  endDate       DateTime?
+  status        RequestStatus @default(PENDING)
+  approvedById  String?
+  approvedDate  DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  employee    Employee    @relation(fields: [employeeId], references: [id])
+  requestType RequestType @relation(fields: [requestTypeId], references: [id])
+  approvedBy  Employee?   @relation("RequestApprovedBy", fields: [approvedById], references: [id])
+}
+
+model RequestType {
+  id          String    @id @default(uuid())
+  name        String
+  description String?
+  requests    Request[]
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// ====================== NOTIFICATION ======================
+model Notification {
+  id         String           @id @default(uuid())
+  employeeId String
+  type       NotificationType
+  title      String
+  content    String
+  isRead     Boolean          @default(false)
+
+  employee  Employee @relation(fields: [employeeId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id              String       @id @default(uuid())
+  actorAccountId  String?
+  actorEmployeeId String?
+  actorUsername   String?
+  actorRole       Role?
+
+  module   AuditModule
+  action   AuditAction
+  entityName    String?
+  entityId      String?
+  description   String?
+  beforeData    Json?
+  afterData     Json?
+  changedFields Json?
+
+  ipAddress   String?
+  userAgent   String?
+  status      AuditStatus @default(SUCCESS)
+  errorMessage String?
+
+  createdAt DateTime @default(now())
+}
+
+// ====================== CHAT ======================
+model ChatRoom {
+  id          String   @id @default(uuid())
+  departmentId String? // null = chat công ty hoặc 1-1
+  name        String   // Tên phòng chat
+  type        ChatRoomType @default(DEPARTMENT_HRM)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  department  Department? @relation(fields: [departmentId], references: [id])
+  messages    ChatMessage[]
+  participants ChatRoomParticipant[] // Cho chat 1-1 và quản lý quyền truy cập
+  
+  @@unique([departmentId, type]) // Mỗi department chỉ có 1 room DEPARTMENT_HRM
+}
+
+model ChatRoomParticipant {
+  id          String   @id @default(uuid())
+  roomId      String
+  employeeId  String
+  joinedAt    DateTime @default(now())
+  lastReadAt  DateTime? // Thời điểm đọc tin nhắn cuối cùng
+  
+  room        ChatRoom  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  
+  @@unique([roomId, employeeId]) // Mỗi employee chỉ có 1 record trong 1 room
+  @@index([employeeId])
+  @@index([roomId])
+}
+
+model ChatMessage {
+  id          String   @id @default(uuid())
+  roomId      String
+  senderId    String   // Employee ID
+  content     String
+  isRead      Boolean  @default(false)
+  readAt      DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  room        ChatRoom  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender      Employee  @relation("ChatMessageSender", fields: [senderId], references: [id])
+  
+  @@index([roomId, createdAt])
+  @@index([senderId])
+}
