@@ -28,7 +28,7 @@ class SocketService {
       return null;
     }
 
-    const url = backendUrl || import.meta.env.VITE_BACKEND_URL || 'http://localhost:8080';
+    const url = backendUrl || import.meta.env.VITE_BACKEND_URL || 'http://localhost:9192';
     const socketUrl = `${url}${this.namespace}`;
 
     console.log('[SocketService] Connecting to:', socketUrl);

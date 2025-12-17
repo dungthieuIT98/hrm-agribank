@@ -1,7 +1,7 @@
 import axios from "axios";
 import { removeToken } from "@/utils/token.util";
 
-const backend = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8080';
+const backend = import.meta.env.VITE_BACKEND_URL || 'http://localhost:9192';
 console.log(">>check backend:", backend);
 
 const instance = axios.create({
